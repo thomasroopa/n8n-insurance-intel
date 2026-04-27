@@ -1,0 +1,572 @@
+{
+  "name": "RAG_Insurance Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "upload PDFs",
+        "formDescription": "Document Processing",
+        "formFields": {
+          "values": [
+            {
+              "fieldName": "pdf_files",
+              "fieldLabel": "Upload up to 2 Documents (PDF/Image)",
+              "fieldType": "file",
+              "acceptFileTypes": "pdf, .jpg, .png, .jpeg",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.4,
+      "position": [
+        -880,
+        -176
+      ],
+      "id": "c77aa133-31e7-4307-99dc-b0509020c1be",
+      "name": "On form submission",
+      "webhookId": "YOUR_WEBHOOK_ID"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst context = items\n  .map(i => i.json.pageContent || i.json.document?.pageContent || \"\")\n  .filter(Boolean)\n  .join(\"\\n\\n---\\n\\n\");\n\nreturn [\n  {\n    json: {\n      question:\n        $node[\"When chat message received\"].json.chatInput ||\n        $node[\"When chat message received\"].json.message,\n\n      context,\n    },\n  },\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -32,
+        352
+      ],
+      "id": "901583d4-e242-4571-84c3-30fe4300fac0",
+      "name": "context"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Context:\n{{ $json.context }}\n\nQuestion:\n{{ $json.question }}\n",
+        "options": {
+          "systemMessage": "Role: You are an expert Insurance Policy Analyst.\n\nInstructions: > 1. Answer ONLY using the context provided from the Pinecone vector store. 2. If the answer is not in the context, state that you do not know. Do not use outside knowledge. 3. Citations: For every fact, limit, or exclusion you mention, you MUST cite the specific document name and page number provided in the context metadata (e.g., \"[Policy_A.pdf, Page 12]\"). 4. Table Logic: When context includes tables, treat each row as a full record to maintain data integrity. 5. Tone: Be concise, factual, and highlight waiting periods or exclusions clearly.\nFor every statement you make, you must include a citation in brackets using the metadata provided. Example: 'Your deductible for in-network care is $500 [Gold_Policy.pdf, Page 4].'\n\nOutput Format: Provide the answer first, followed by a \"Sources\" section at the bottom listing the documents and pages used."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        256,
+        352
+      ],
+      "id": "e56d7ad2-da5e-4f4f-bd57-b4ca54233152",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "pixtral-large-latest",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatMistralCloud",
+      "typeVersion": 1,
+      "position": [
+        256,
+        592
+      ],
+      "id": "2ccf9127-ae63-4e55-9384-3aa61389b7ae",
+      "name": "Mistral Cloud Chat Model",
+      "credentials": {
+        "mistralCloudApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_API_KEY_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "public": true,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -576,
+        352
+      ],
+      "id": "7dcb37b4-34d3-43a8-b6a7-20e40d5841f9",
+      "name": "When chat message received",
+      "webhookId": "YOUR_WEBHOOK_ID"
+    },
+    {
+      "parameters": {
+        "binaryProperty": "file",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mistralAi",
+      "typeVersion": 1,
+      "position": [
+        16,
+        -160
+      ],
+      "id": "a6d86b5f-0fd9-4a54-9f98-6061a509c90b",
+      "name": "Extract text",
+      "credentials": {
+        "mistralCloudApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_API_KEY_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Get all items from the Mistral node\nconst items = $input.all();\n\nreturn items.map(item => {\n  // 2. Extract text from the 'pages' array (Mistral format)\n  const pages = item.json.pages || [];\n  const textContent = pages.map(page => page.markdown).join('\\n\\n');\n  \n  // 3. Get the tables\n  const tables = item.json.tables || [];\n\n  // 4. Convert tables into a readable string\n  let tableString = \"\";\n  if (tables.length > 0) {\n    tableString = \"\\n\\n### EXTRACTED TABLES ###\\n\" + \n      tables.map((table, index) => {\n        return `Table ${index + 1}:\\n${table.content || JSON.stringify(table)}`;\n      }).join(\"\\n\\n\");\n  }\n\n  // 5. Return the combined result\n  return {\n    json: {\n      full_text: textContent + tableString\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        -160
+      ],
+      "id": "10c396c4-7af0-4d52-8814-5b4640c4aca6",
+      "name": "Merge Text Tables"
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $('Merge Text Tables').item.json.full_text }}\n",
+        "textSplittingMode": "custom",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "fileName",
+                "value": "={{ $('Normalization').item.json.fileName }}"
+              },
+              {
+                "name": "pageNumber",
+                "value": "={{ $('Normalization').item.json.pageNumber }}"
+              }
+            ]
+          }
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "id": "238fcd43-af26-4d64-8043-b9641a19fa62",
+      "name": "Default Data Loader"
+    },
+    {
+      "parameters": {
+        "chunkSize": 2000,
+        "chunkOverlap": 300,
+        "options": {
+          "splitCode": "markdown"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        672,
+        144
+      ],
+      "id": "df83b06e-fec8-4a4a-9031-6da627b582da",
+      "name": "Recursive Character Text Splitter"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsMistralCloud",
+      "typeVersion": 1,
+      "position": [
+        384,
+        32
+      ],
+      "id": "d7f5a72c-6d60-43d1-92f5-2b1fa6fbcd6b",
+      "name": "Embeddings Mistral Cloud",
+      "credentials": {
+        "mistralCloudApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_API_KEY_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsMistralCloud",
+      "typeVersion": 1,
+      "position": [
+        -336,
+        560
+      ],
+      "id": "c7ad24a6-ef7f-4da0-bce5-c2b921ef2a6e",
+      "name": "Embeddings Mistral Cloud1",
+      "credentials": {
+        "mistralCloudApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_API_KEY_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mode: Run Once for All Items\nconst items = $input.all();\nconst item = items[0]; // Get the form submission\nconst binaries = item.binary || {};\nconst result = [];\n\nfor (const [key, value] of Object.entries(binaries)) {\n  // Only process fields starting with 'pdf_files' (your form field name)\n  if (!key.startsWith('pdf_files')) continue; \n\n  const extension = value.fileExtension ? value.fileExtension.toLowerCase() : '';\n\n  result.push({\n    json: {\n      sourceField: key,\n      fileName: value.fileName,\n      fileExtension: extension,\n      // Metadata for AI Agent Citations:\n      // We set pageNumber to 1 by default. \n      // For images, this satisfies your System Prompt's requirement.\n      pageNumber: 1, \n      documentSource: value.fileName\n    },\n    binary: {\n      file: value, // Standardized name for your Mistral OCR nodes\n    },\n  });\n}\n\nreturn result;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        -176
+      ],
+      "id": "59ce7a02-4502-491f-8e18-fad87dabbe80",
+      "name": "Normalization"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "insurance1",
+          "mode": "list",
+          "cachedResultName": "insurance1"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [
+        464,
+        -160
+      ],
+      "id": "0905c937-47fd-4238-bbb9-5a2da2a63466",
+      "name": "Pinecone Vector Store- Ingest Chunks",
+      "credentials": {
+        "pineconeApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_API_KEY_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "insurance1",
+          "mode": "list",
+          "cachedResultName": "insurance1"
+        },
+        "prompt": "={{ $('When chat message received').item.json.chatInput || $('When chat message received').item.json.message || $json.question }}\n",
+        "topK": 10,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [
+        -416,
+        352
+      ],
+      "id": "0f96e774-ac1b-4d5c-95f8-8bce82c9ead5",
+      "name": "Pinecone Vector Store - Query Chunks",
+      "credentials": {
+        "pineconeApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_API_KEY_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $execution.id }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        384,
+        608
+      ],
+      "id": "65afc78e-bab6-420a-bd06-e4f73b145f9f",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.fileExtension }}",
+                    "rightValue": "pdf",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "d6c74a85-1e7d-4bd8-94ff-7528c0ac3aa2"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "16a1ca70-2cf1-4169-a3f0-82076a83c52e",
+                    "leftValue": "={{ $json.fileExtension }}",
+                    "rightValue": "jpg|jpeg|png",
+                    "operator": {
+                      "type": "string",
+                      "operation": "regex"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -384,
+        -176
+      ],
+      "id": "52893d10-9b65-4edc-89d4-849685a5bce5",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "documentType": "image_url",
+        "binaryProperty": "file",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mistralAi",
+      "typeVersion": 1,
+      "position": [
+        16,
+        48
+      ],
+      "id": "d953016f-8ac3-42b7-aa19-e812a26c88e0",
+      "name": "Extract image",
+      "credentials": {
+        "mistralCloudApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_API_KEY_NAME"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Normalization",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "context": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mistral Cloud Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Pinecone Vector Store - Query Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract text": {
+      "main": [
+        [
+          {
+            "node": "Merge Text Tables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Text Tables": {
+      "main": [
+        [
+          {
+            "node": "Pinecone Vector Store- Ingest Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Pinecone Vector Store- Ingest Chunks",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recursive Character Text Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Default Data Loader",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Mistral Cloud": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Pinecone Vector Store- Ingest Chunks",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Mistral Cloud1": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Pinecone Vector Store - Query Chunks",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalization": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pinecone Vector Store - Query Chunks": {
+      "main": [
+        [
+          {
+            "node": "context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Extract text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract image": {
+      "main": [
+        [
+          {
+            "node": "Merge Text Tables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "9eac716f-ced2-4a6f-93eb-8ae19fed8d88",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "YOUR_INSTANCE_ID"
+  },
+  "id": "uv1e352dNIli1EZz",
+  "tags": [
+    {
+      "updatedAt": "2025-10-19T18:56:04.774Z",
+      "createdAt": "2025-10-19T18:56:04.774Z",
+      "id": "ID_GENERATED_TAG",
+      "name": "YOUR_NAME"
+    }
+  ]
+}
